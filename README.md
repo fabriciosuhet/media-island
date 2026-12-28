@@ -20,9 +20,12 @@ Widget nativo e ultra leve para **Windows 10 / 11** (feito em **C# / WPF**, zero
 ## Instalação rápida (para usar direto)
 
 ### Passo 1 — Baixar o programa
-1. Acesse a aba **Releases** deste repositório e baixe o arquivo **`MediaIsland-win-x64.zip`**.
-2. Extraia o `.zip` em uma pasta fixa do seu PC (por exemplo, `C:\Apps\MediaIsland` — evite deixar na pasta Downloads ou dentro do `.zip`).
-3. Abra **`MediaIsland.exe`**.
+1. Clique aqui para abrir a última versão na página de Releases:
+   **[Baixar última versão (Releases)](https://github.com/fabriciosuhet/media-island/releases/latest)**
+   *(No GitHub, essa seção também fica na barra lateral direita da página inicial do repositório, em **Releases**.)*
+2. Em **Assets**, baixe o arquivo **`MediaIsland-win-x64.zip`**.
+3. Extraia o `.zip` em uma pasta fixa do seu PC (por exemplo, `C:\Apps\MediaIsland` — evite deixar dentro do `.zip`).
+4. Abra **`MediaIsland.exe`**.
    - *Obs.: como o executável não possui assinatura digital paga, o Windows SmartScreen pode exibir um aviso na primeira vez. Basta clicar em **Mais informações → Executar assim mesmo**.*
 
 ### Passo 2 — Ativar a micro-extensão do Spotify Web (10 segundos)
