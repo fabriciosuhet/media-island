@@ -1,0 +1,255 @@
+<Window x:Class="MediaIsland.Windows.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Media Island — Configurações"
+        Width="450"
+        Height="660"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize"
+        Background="#11141C"
+        Foreground="#EEF2F8"
+        FontFamily="Segoe UI Variable Text, Segoe UI">
+
+    <Window.Resources>
+        <Style x:Key="DarkCheckBox" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#DCE4F0"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Margin" Value="0,6,0,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+
+        <Style x:Key="HotkeyBox" TargetType="Button">
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="MinWidth" Value="152"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="Background" Value="#1B2030"/>
+            <Setter Property="Foreground" Value="#E6EEFA"/>
+            <Setter Property="BorderBrush" Value="#2D354D"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#242B40"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#5C70E6"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ActionButton" TargetType="Button">
+            <Setter Property="Height" Value="34"/>
+            <Setter Property="Padding" Value="16,0"/>
+            <Setter Property="Background" Value="#242B3D"/>
+            <Setter Property="Foreground" Value="#EEF2F8"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.88"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="20,18,20,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,14">
+            <TextBlock Text="Media Island"
+                       FontSize="19"
+                       FontWeight="SemiBold"
+                       Foreground="#FFFFFF"/>
+            <TextBlock Text="Controle nativo de mídia do navegador sem Electron"
+                       FontSize="12"
+                       Foreground="#8E9BB2"
+                       Margin="0,2,0,0"/>
+        </StackPanel>
+
+        <!-- Scrollable Settings -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <!-- Behavior Section -->
+                <TextBlock Text="COMPORTAMENTO"
+                           FontSize="10.5"
+                           FontWeight="Bold"
+                           Foreground="#6E80FF"
+                           Margin="0,0,0,6"/>
+
+                <Border Background="#171B26" CornerRadius="12" Padding="14,10" Margin="0,0,0,14">
+                    <StackPanel>
+                        <CheckBox x:Name="StartWithWindowsCheck" Style="{StaticResource DarkCheckBox}" Content="Iniciar automaticamente com o Windows"/>
+                        <CheckBox x:Name="SpotifyOnlyCheck" Style="{StaticResource DarkCheckBox}" Content="Fixar apenas no Spotify Web (ignorar Reels, vídeos e jogos)"/>
+                        <CheckBox x:Name="AlwaysOnTopCheck" Style="{StaticResource DarkCheckBox}" Content="Manter sempre acima das outras janelas (Always on Top)"/>
+                        <CheckBox x:Name="PinnedExpandedCheck" Style="{StaticResource DarkCheckBox}" Content="Manter widget sempre expandido"/>
+                        <CheckBox x:Name="AutoHideIdleCheck" Style="{StaticResource DarkCheckBox}" Content="Ocultar automaticamente quando nada estiver tocando"/>
+
+                        <Grid Margin="0,8,0,2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Opacidade em repouso" Foreground="#CBD5E4" FontSize="12.5"/>
+                            <TextBlock x:Name="OpacityValueText" Grid.Column="1" Text="94%" Foreground="#9AA7BE" FontSize="12"/>
+                        </Grid>
+                        <Slider x:Name="RestOpacitySlider"
+                                Minimum="0.40"
+                                Maximum="1.0"
+                                Value="0.94"
+                                TickFrequency="0.05"
+                                IsSnapToTickEnabled="False"
+                                ValueChanged="RestOpacitySlider_ValueChanged"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Global Hotkeys Section -->
+                <DockPanel Margin="0,0,0,6">
+                    <TextBlock Text="ATALHOS GLOBAIS"
+                               FontSize="10.5"
+                               FontWeight="Bold"
+                               Foreground="#6E80FF"
+                               DockPanel.Dock="Left"
+                               VerticalAlignment="Center"/>
+                    <TextBlock Text="Clique e pressione a nova combinação (Esc desativa)"
+                               FontSize="10.5"
+                               Foreground="#7E8BA3"
+                               HorizontalAlignment="Right"
+                               VerticalAlignment="Center"/>
+                </DockPanel>
+
+                <Border Background="#171B26" CornerRadius="12" Padding="14,10" Margin="0,0,0,14">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="38"/>
+                            <RowDefinition Height="38"/>
+                            <RowDefinition Height="38"/>
+                            <RowDefinition Height="38"/>
+                            <RowDefinition Height="38"/>
+                            <RowDefinition Height="38"/>
+                            <RowDefinition Height="38"/>
+                            <RowDefinition Height="38"/>
+                            <RowDefinition Height="38"/>
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Play / Pause" VerticalAlignment="Center" Foreground="#DCE4F0"/>
+                        <Button x:Name="HkPlayPause" Grid.Row="0" Grid.Column="1" Style="{StaticResource HotkeyBox}" Tag="PlayPause" Click="HotkeyButton_Click"/>
+
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Próxima música" VerticalAlignment="Center" Foreground="#DCE4F0"/>
+                        <Button x:Name="HkNextTrack" Grid.Row="1" Grid.Column="1" Style="{StaticResource HotkeyBox}" Tag="NextTrack" Click="HotkeyButton_Click"/>
+
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Música anterior" VerticalAlignment="Center" Foreground="#DCE4F0"/>
+                        <Button x:Name="HkPrevTrack" Grid.Row="2" Grid.Column="1" Style="{StaticResource HotkeyBox}" Tag="PrevTrack" Click="HotkeyButton_Click"/>
+
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="Aumentar volume do navegador" VerticalAlignment="Center" Foreground="#DCE4F0"/>
+                        <Button x:Name="HkVolumeUp" Grid.Row="3" Grid.Column="1" Style="{StaticResource HotkeyBox}" Tag="VolumeUp" Click="HotkeyButton_Click"/>
+
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="Diminuir volume do navegador" VerticalAlignment="Center" Foreground="#DCE4F0"/>
+                        <Button x:Name="HkVolumeDown" Grid.Row="4" Grid.Column="1" Style="{StaticResource HotkeyBox}" Tag="VolumeDown" Click="HotkeyButton_Click"/>
+
+                        <TextBlock Grid.Row="5" Grid.Column="0" Text="Mutar / Desmutar navegador" VerticalAlignment="Center" Foreground="#DCE4F0"/>
+                        <Button x:Name="HkVolumeMute" Grid.Row="5" Grid.Column="1" Style="{StaticResource HotkeyBox}" Tag="VolumeMute" Click="HotkeyButton_Click"/>
+
+                        <TextBlock Grid.Row="6" Grid.Column="0" Text="Mostrar / Ocultar widget" VerticalAlignment="Center" Foreground="#DCE4F0"/>
+                        <Button x:Name="HkToggleVis" Grid.Row="6" Grid.Column="1" Style="{StaticResource HotkeyBox}" Tag="ToggleVisibility" Click="HotkeyButton_Click"/>
+
+                        <TextBlock Grid.Row="7" Grid.Column="0" Text="Alternar player ativo" VerticalAlignment="Center" Foreground="#DCE4F0"/>
+                        <Button x:Name="HkSwitchPlayer" Grid.Row="7" Grid.Column="1" Style="{StaticResource HotkeyBox}" Tag="SwitchPlayer" Click="HotkeyButton_Click"/>
+
+                        <TextBlock Grid.Row="8" Grid.Column="0" Text="Abrir barra de pesquisa" VerticalAlignment="Center" Foreground="#DCE4F0"/>
+                        <Button x:Name="HkOpenSearch" Grid.Row="8" Grid.Column="1" Style="{StaticResource HotkeyBox}" Tag="OpenSearch" Click="HotkeyButton_Click"/>
+                    </Grid>
+                </Border>
+
+                <!-- Spotify Web Extension Bridge -->
+                <TextBlock Text="BUSCA EM 2º PLANO (SPOTIFY WEB)"
+                           FontSize="10.5"
+                           FontWeight="Bold"
+                           Foreground="#6E80FF"
+                           Margin="0,0,0,6"/>
+
+                <Border Background="#171B26" CornerRadius="12" Padding="14,12" Margin="0,0,0,8">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                            <TextBlock x:Name="ExtensionStatusText"
+                                       Text="Extensão: aguardando conexão"
+                                       FontSize="12.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="#DCE4F0"/>
+                            <TextBlock Text="Carregue a pasta browser-extension em chrome://extensions (Modo desenvolvedor)"
+                                       FontSize="11"
+                                       Foreground="#8B98B0"
+                                       TextWrapping="Wrap"
+                                       Margin="0,3,0,0"/>
+                        </StackPanel>
+                        <Button Grid.Column="1"
+                                Style="{StaticResource ActionButton}"
+                                Height="30"
+                                Padding="12,0"
+                                FontSize="11.5"
+                                Content="Abrir Pasta"
+                                Click="OpenExtensionFolder_Click"/>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Footer Buttons -->
+        <DockPanel Grid.Row="2" Margin="0,12,0,0">
+            <Button Style="{StaticResource ActionButton}"
+                    Content="Centralizar Widget"
+                    DockPanel.Dock="Left"
+                    Click="ResetPosButton_Click"/>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Style="{StaticResource ActionButton}"
+                        Content="Cancelar"
+                        Margin="0,0,8,0"
+                        Click="CancelButton_Click"/>
+                <Button Style="{StaticResource ActionButton}"
+                        Background="#5D70F5"
+                        Content="Salvar"
+                        Click="SaveButton_Click"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>
