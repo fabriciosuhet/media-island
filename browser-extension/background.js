@@ -109,7 +109,9 @@ async function handleCommand(cmd) {
     cmd.type === "prev" ||
     cmd.type === "seek" ||
     cmd.type === "shuffle" ||
-    cmd.type === "repeat"
+    cmd.type === "repeat" ||
+    cmd.type === "volume" ||
+    cmd.type === "mute"
   ) {
     const tab = await findSpotifyTab();
     if (!tab?.id) {
@@ -119,10 +121,11 @@ async function handleCommand(cmd) {
     const resp = await ensureContentScriptAndSend(tab.id, {
       type: "PLAYER_CONTROL",
       action: cmd.type,
-      seekRatio: cmd.seekRatio || 0
+      seekRatio: cmd.seekRatio || 0,
+      volumeLevel: typeof cmd.volumeLevel === "number" ? cmd.volumeLevel : 0
     });
     await postControlLog({ action: cmd.type, ok: Boolean(resp?.ok), debug: resp?.debug || "no_resp" });
-    setTimeout(syncSpotifyStateFromTab, 350);
+    setTimeout(syncSpotifyStateFromTab, cmd.type === "volume" || cmd.type === "mute" ? 120 : 350);
   }
 }
 

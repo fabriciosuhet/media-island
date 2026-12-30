@@ -4,7 +4,7 @@ using NAudio.CoreAudioApi.Interfaces;
 
 namespace MediaIsland.Services;
 
-public sealed record VolumeSnapshot(float Level, bool IsMuted, string TargetName, bool IsPerApp);
+public sealed record VolumeSnapshot(float Level, bool IsMuted, string TargetName, bool IsPerApp, bool IsAvailable = true);
 
 public sealed class WasapiVolumeService
 {
@@ -13,43 +13,49 @@ public sealed class WasapiVolumeService
         "chrome", "msedge", "brave", "firefox", "opera", "vivaldi", "zen", "arc", "waterfox", "floorp", "thorium"
     ];
 
-    public VolumeSnapshot GetVolume(string? sourceAppId)
+    public VolumeSnapshot GetVolume(string? sourceAppId, bool spotifyOnlyMode = false)
     {
+        string fallbackTarget = GetUnavailableTargetName(sourceAppId, spotifyOnlyMode);
+        List<MMDevice>? devices = null;
         try
         {
             using var enumerator = new MMDeviceEnumerator();
-            using var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            devices = EnumerateActiveRenderDevices(enumerator);
 
-            var matched = FindMatchingSessions(device, sourceAppId, out string targetName);
+            var matched = FindMatchingSessions(devices, sourceAppId, spotifyOnlyMode, out string targetName);
             if (matched.Count > 0)
             {
                 // Read volume from the first active session (or first matched session)
                 var primary = matched.FirstOrDefault(s => s.State == AudioSessionState.AudioSessionStateActive) ?? matched[0];
                 float vol = Math.Clamp(primary.SimpleAudioVolume.Volume, 0f, 1f);
                 bool muted = primary.SimpleAudioVolume.Mute;
-                return new VolumeSnapshot(vol, muted, targetName, IsPerApp: true);
+                return new VolumeSnapshot(vol, muted, targetName, IsPerApp: true, IsAvailable: true);
             }
 
-            // Graceful fallback to system master volume when no matching app audio session exists yet
-            float masterVol = Math.Clamp(device.AudioEndpointVolume.MasterVolumeLevelScalar, 0f, 1f);
-            bool masterMuted = device.AudioEndpointVolume.Mute;
-            return new VolumeSnapshot(masterVol, masterMuted, "Sistema", IsPerApp: false);
+            // Never fall back to Windows system master volume — keep control strictly per-app
+            return new VolumeSnapshot(0f, false, fallbackTarget, IsPerApp: true, IsAvailable: false);
         }
         catch
         {
-            return new VolumeSnapshot(1f, false, "Sistema", IsPerApp: false);
+            return new VolumeSnapshot(0f, false, fallbackTarget, IsPerApp: true, IsAvailable: false);
+        }
+        finally
+        {
+            DisposeDevices(devices);
         }
     }
 
-    public VolumeSnapshot SetVolume(string? sourceAppId, float newLevel)
+    public VolumeSnapshot SetVolume(string? sourceAppId, float newLevel, bool spotifyOnlyMode = false)
     {
         float clamped = Math.Clamp(newLevel, 0f, 1f);
+        string fallbackTarget = GetUnavailableTargetName(sourceAppId, spotifyOnlyMode);
+        List<MMDevice>? devices = null;
         try
         {
             using var enumerator = new MMDeviceEnumerator();
-            using var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            devices = EnumerateActiveRenderDevices(enumerator);
 
-            var matched = FindMatchingSessions(device, sourceAppId, out string targetName);
+            var matched = FindMatchingSessions(devices, sourceAppId, spotifyOnlyMode, out string targetName);
             if (matched.Count > 0)
             {
                 foreach (var session in matched)
@@ -58,36 +64,42 @@ public sealed class WasapiVolumeService
                     if (clamped > 0.001f && session.SimpleAudioVolume.Mute)
                         session.SimpleAudioVolume.Mute = false;
                 }
-                return new VolumeSnapshot(clamped, false, targetName, IsPerApp: true);
+                return new VolumeSnapshot(clamped, false, targetName, IsPerApp: true, IsAvailable: true);
             }
 
-            device.AudioEndpointVolume.MasterVolumeLevelScalar = clamped;
-            if (clamped > 0.001f && device.AudioEndpointVolume.Mute)
-                device.AudioEndpointVolume.Mute = false;
-
-            return new VolumeSnapshot(clamped, false, "Sistema", IsPerApp: false);
+            // Never modify Windows system master volume when the target app has no active audio session
+            return new VolumeSnapshot(0f, false, fallbackTarget, IsPerApp: true, IsAvailable: false);
         }
         catch
         {
-            return new VolumeSnapshot(clamped, false, "Sistema", IsPerApp: false);
+            return new VolumeSnapshot(0f, false, fallbackTarget, IsPerApp: true, IsAvailable: false);
+        }
+        finally
+        {
+            DisposeDevices(devices);
         }
     }
 
-    public VolumeSnapshot AdjustVolume(string? sourceAppId, float delta)
+    public VolumeSnapshot AdjustVolume(string? sourceAppId, float delta, bool spotifyOnlyMode = false)
     {
-        var current = GetVolume(sourceAppId);
+        var current = GetVolume(sourceAppId, spotifyOnlyMode);
+        if (!current.IsAvailable)
+            return current;
+
         float target = Math.Clamp(MathF.Round((current.Level + delta) * 100f) / 100f, 0f, 1f);
-        return SetVolume(sourceAppId, target);
+        return SetVolume(sourceAppId, target, spotifyOnlyMode);
     }
 
-    public VolumeSnapshot ToggleMute(string? sourceAppId)
+    public VolumeSnapshot ToggleMute(string? sourceAppId, bool spotifyOnlyMode = false)
     {
+        string fallbackTarget = GetUnavailableTargetName(sourceAppId, spotifyOnlyMode);
+        List<MMDevice>? devices = null;
         try
         {
             using var enumerator = new MMDeviceEnumerator();
-            using var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            devices = EnumerateActiveRenderDevices(enumerator);
 
-            var matched = FindMatchingSessions(device, sourceAppId, out string targetName);
+            var matched = FindMatchingSessions(devices, sourceAppId, spotifyOnlyMode, out string targetName);
             if (matched.Count > 0)
             {
                 var primary = matched.FirstOrDefault(s => s.State == AudioSessionState.AudioSessionStateActive) ?? matched[0];
@@ -96,42 +108,124 @@ public sealed class WasapiVolumeService
                 {
                     session.SimpleAudioVolume.Mute = newMute;
                 }
-                return new VolumeSnapshot(Math.Clamp(primary.SimpleAudioVolume.Volume, 0f, 1f), newMute, targetName, IsPerApp: true);
+                return new VolumeSnapshot(Math.Clamp(primary.SimpleAudioVolume.Volume, 0f, 1f), newMute, targetName, IsPerApp: true, IsAvailable: true);
             }
 
-            bool newMasterMute = !device.AudioEndpointVolume.Mute;
-            device.AudioEndpointVolume.Mute = newMasterMute;
-            return new VolumeSnapshot(Math.Clamp(device.AudioEndpointVolume.MasterVolumeLevelScalar, 0f, 1f), newMasterMute, "Sistema", IsPerApp: false);
+            // Never mute the Windows system master volume
+            return new VolumeSnapshot(0f, false, fallbackTarget, IsPerApp: true, IsAvailable: false);
         }
         catch
         {
-            return new VolumeSnapshot(1f, false, "Sistema", IsPerApp: false);
+            return new VolumeSnapshot(0f, false, fallbackTarget, IsPerApp: true, IsAvailable: false);
+        }
+        finally
+        {
+            DisposeDevices(devices);
         }
     }
 
-    private static List<AudioSessionControl> FindMatchingSessions(MMDevice device, string? sourceAppId, out string targetName)
+    private static List<MMDevice> EnumerateActiveRenderDevices(MMDeviceEnumerator enumerator)
     {
-        targetName = "Sistema";
+        var ordered = new List<MMDevice>();
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void TryAddDefault(Role role)
+        {
+            try
+            {
+                var dev = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, role);
+                if (dev is not null)
+                {
+                    if (seenIds.Add(dev.ID))
+                        ordered.Add(dev);
+                    else
+                        dev.Dispose();
+                }
+            }
+            catch
+            {
+                // Default endpoint for this role may not exist
+            }
+        }
+
+        TryAddDefault(Role.Multimedia);
+        TryAddDefault(Role.Communications);
+
+        try
+        {
+            var all = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
+            foreach (var dev in all)
+            {
+                if (seenIds.Add(dev.ID))
+                    ordered.Add(dev);
+                else
+                    dev.Dispose();
+            }
+        }
+        catch
+        {
+            // Ignore enumeration failures on secondary devices
+        }
+
+        return ordered;
+    }
+
+    private static void DisposeDevices(List<MMDevice>? devices)
+    {
+        if (devices is null)
+            return;
+
+        foreach (var dev in devices)
+        {
+            try { dev.Dispose(); } catch { }
+        }
+    }
+
+    private static string GetUnavailableTargetName(string? sourceAppId, bool spotifyOnlyMode)
+    {
+        if (!string.IsNullOrWhiteSpace(sourceAppId))
+            return SmtcService.FormatSourceName(sourceAppId);
+
+        return spotifyOnlyMode ? "Spotify" : "Mídia";
+    }
+
+    private static List<AudioSessionControl> FindMatchingSessions(
+        List<MMDevice> devices,
+        string? sourceAppId,
+        bool spotifyOnlyMode,
+        out string targetName)
+    {
+        targetName = GetUnavailableTargetName(sourceAppId, spotifyOnlyMode);
         var results = new List<AudioSessionControl>();
         var candidateNames = ResolveCandidateProcessNames(sourceAppId);
 
-        var sessions = device.AudioSessionManager.Sessions;
         var allNonSystem = new List<(AudioSessionControl Session, string ProcName)>();
 
-        for (int i = 0; i < sessions.Count; i++)
+        foreach (var device in devices)
         {
-            var s = sessions[i];
-            if (s.IsSystemSoundsSession)
-                continue;
+            try
+            {
+                var sessions = device.AudioSessionManager.Sessions;
+                for (int i = 0; i < sessions.Count; i++)
+                {
+                    var s = sessions[i];
+                    if (s.IsSystemSoundsSession)
+                        continue;
 
-            string procName = GetProcessNameSafe((int)s.GetProcessID, s.GetSessionIdentifier);
-            if (string.IsNullOrEmpty(procName))
-                continue;
+                    string procName = GetProcessNameSafe((int)s.GetProcessID, s.GetSessionIdentifier);
+                    if (string.IsNullOrEmpty(procName))
+                        continue;
 
-            allNonSystem.Add((s, procName));
+                    allNonSystem.Add((s, procName));
+                }
+            }
+            catch
+            {
+                // Skip devices whose audio session manager cannot be queried
+            }
         }
 
-        // 1. Exact match against candidate process names from SMTC SourceAppUserModelId
+        // 1. Exact match against candidate process names from SMTC SourceAppUserModelId / Spotify Bridge browser
         if (candidateNames.Count > 0)
         {
             foreach (var (session, procName) in allNonSystem)
@@ -147,9 +241,30 @@ public sealed class WasapiVolumeService
                 targetName = SmtcService.FormatSourceName(sourceAppId ?? results[0].DisplayName);
                 return results;
             }
+
+            // Do not hijack another app or browser when a specific source app was requested
+            return results;
         }
 
-        // 2. Fallback: find an actively playing browser audio session
+        // 2. When no sourceAppId is known yet in SpotifyOnlyMode, only match Spotify desktop app if present
+        if (spotifyOnlyMode)
+        {
+            foreach (var (session, procName) in allNonSystem)
+            {
+                if (procName.Equals("spotify", StringComparison.OrdinalIgnoreCase))
+                    results.Add(session);
+            }
+
+            if (results.Count > 0)
+            {
+                targetName = "Spotify";
+                return results;
+            }
+
+            return results;
+        }
+
+        // 3. Non-SpotifyOnly fallback when no SMTC session exists yet: prefer an actively playing browser session
         var activeBrowser = allNonSystem.FirstOrDefault(x =>
             x.Session.State == AudioSessionState.AudioSessionStateActive &&
             KnownBrowserProcesses.Contains(x.ProcName, StringComparer.OrdinalIgnoreCase));
@@ -166,7 +281,7 @@ public sealed class WasapiVolumeService
             return results;
         }
 
-        // 3. Fallback: any browser session present (even if currently paused)
+        // 4. Fallback: any browser session present (even if currently paused)
         var anyBrowser = allNonSystem.FirstOrDefault(x =>
             KnownBrowserProcesses.Contains(x.ProcName, StringComparer.OrdinalIgnoreCase));
 

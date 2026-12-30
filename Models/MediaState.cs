@@ -29,6 +29,9 @@ public sealed class MediaState
     public byte[]? ThumbnailBytes { get; init; }
     public string? ThumbnailUrl { get; init; }
     public bool IsFromSpotifyBridge { get; init; }
+    public bool HasSpotifyVolume { get; init; }
+    public float SpotifyVolume { get; init; } = 1f;
+    public bool IsSpotifyMuted { get; init; }
     public bool IsShuffle { get; init; }
     public string RepeatMode { get; init; } = "off"; // "off", "all", "one"
     public IReadOnlyList<MediaSessionInfo> AvailableSessions { get; init; } = [];
