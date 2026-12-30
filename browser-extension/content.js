@@ -23,9 +23,9 @@
     }
 
     if (msg.type === "PLAYER_CONTROL") {
-      executePlayerControl(msg.action, msg.seekRatio)
+      executePlayerControl(msg.action, msg.seekRatio, msg.volumeLevel)
         .then((res) => {
-          setTimeout(() => pushStateIfChanged(true), 220);
+          setTimeout(() => pushStateIfChanged(true), msg.action === "volume" || msg.action === "mute" ? 90 : 220);
           sendResponse(res);
         })
         .catch((err) => sendResponse({ ok: false, debug: "err:" + String(err) }));
@@ -59,9 +59,17 @@
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["aria-label", "aria-checked", "src"]
+        attributeFilter: ["aria-label", "aria-checked", "src", "value", "style", "aria-valuenow"]
       });
     }
+    const onVolumeDomChange = (ev) => {
+      const el = ev.target;
+      if (el && typeof el.closest === "function" && el.closest('[data-testid="volume-bar"]')) {
+        pushStateIfChanged(false);
+      }
+    };
+    document.addEventListener("input", onVolumeDomChange, true);
+    document.addEventListener("change", onVolumeDomChange, true);
     pushStateIfChanged(true);
     setInterval(() => {
       pushStateIfChanged(false);
@@ -79,7 +87,10 @@
         img: state.artworkUrl,
         dur: Math.round(state.durationSec),
         sh: state.isShuffle,
-        rp: state.repeatMode
+        rp: state.repeatMode,
+        hv: state.hasVolume,
+        vol: state.hasVolume ? Math.round(state.volume * 100) : -1,
+        mut: state.isMuted
       });
 
       const now = Date.now();
@@ -157,6 +168,7 @@
 
     const posText = document.querySelector('[data-testid="playback-position"]')?.textContent?.trim() || "";
     const durText = document.querySelector('[data-testid="playback-duration"]')?.textContent?.trim() || "";
+    const volState = readVolumeState();
 
     return {
       title,
@@ -166,8 +178,85 @@
       isShuffle,
       repeatMode,
       positionSec: parseTimeToSeconds(posText),
-      durationSec: parseTimeToSeconds(durText)
+      durationSec: parseTimeToSeconds(durText),
+      hasVolume: volState.hasVolume,
+      volume: volState.volume,
+      isMuted: volState.isMuted
     };
+  }
+
+  function findVolumeBarRoot() {
+    const root = getPlayerBarRoot();
+    return (
+      root.querySelector('[data-testid="volume-bar"]') ||
+      root.querySelector('button[data-testid="volume-bar-toggle-mute-button"]')?.parentElement ||
+      null
+    );
+  }
+
+  function findVolumeRangeInput() {
+    const volRoot = findVolumeBarRoot();
+    if (volRoot) {
+      const input = volRoot.querySelector('input[type="range"]');
+      if (input) return input;
+    }
+    const root = getPlayerBarRoot();
+    return root.querySelector('input[type="range"][aria-label*="volume" i]') || null;
+  }
+
+  function findMuteButton() {
+    const root = getPlayerBarRoot();
+    return (
+      root.querySelector('button[data-testid="volume-bar-toggle-mute-button"]') ||
+      findVolumeBarRoot()?.querySelector("button") ||
+      root.querySelector('button[aria-label*="mudo" i]') ||
+      root.querySelector('button[aria-label*="mute" i]') ||
+      root.querySelector('button[aria-label*="som" i]') ||
+      root.querySelector('button[aria-label*="silenciar" i]')
+    );
+  }
+
+  function readVolumeState() {
+    let hasVolume = false;
+    let volume = 1;
+
+    const rangeInput = findVolumeRangeInput();
+    if (rangeInput) {
+      const minRaw = parseFloat(rangeInput.min);
+      const min = Number.isFinite(minRaw) ? minRaw : 0;
+      const maxRaw = parseFloat(rangeInput.max);
+      const max = Number.isFinite(maxRaw) && maxRaw > min ? maxRaw : 1;
+      const val = parseFloat(rangeInput.value);
+      if (Number.isFinite(val)) {
+        volume = Math.max(0, Math.min(1, (val - min) / (max - min)));
+        hasVolume = true;
+      }
+    }
+
+    if (!hasVolume) {
+      const volRoot = findVolumeBarRoot();
+      const bar = volRoot?.querySelector('[data-testid="progress-bar"]');
+      const transform = bar ? getComputedStyle(bar).getPropertyValue("--progress-bar-transform") : "";
+      const m = transform && transform.match(/translateX\(\s*(-?[\d.]+)%\s*\)/i);
+      if (m) {
+        const pct = parseFloat(m[1]);
+        if (Number.isFinite(pct)) {
+          volume = Math.max(0, Math.min(1, 1 + pct / 100));
+          hasVolume = true;
+        }
+      }
+    }
+
+    const muteBtn = findMuteButton();
+    const muteLabel = (muteBtn?.getAttribute("aria-label") || "").toLowerCase();
+    const labelIndicatesMuted =
+      muteLabel.includes("ativar som") ||
+      muteLabel.includes("desativar mudo") ||
+      muteLabel.includes("reativar") ||
+      muteLabel.includes("unmute");
+
+    const isMuted = hasVolume ? (volume <= 0.001 || labelIndicatesMuted) : false;
+    return { hasVolume, volume, isMuted };
   }
 
   function parseTimeToSeconds(text) {
@@ -295,7 +384,7 @@
     return true;
   }
 
-  async function executePlayerControl(action, seekRatio) {
+  async function executePlayerControl(action, seekRatio, volumeLevel) {
     if (action === "playpause") {
       const btn = findPlayPauseButton();
       if (btn) { btn.click(); return { ok: true, debug: "playpause_clicked" }; }
@@ -391,6 +480,75 @@
         }
       }
       return { ok: false, debug: "seek_not_found" };
+    }
+
+    if (action === "mute") {
+      const btn = findMuteButton();
+      if (btn) {
+        const before = readVolumeState();
+        btn.click();
+        await sleep(100);
+        const after = readVolumeState();
+        return { ok: true, debug: `mute ${before.isMuted}->${after.isMuted} vol=${after.volume.toFixed(2)}` };
+      }
+      return { ok: false, debug: "mute_not_found" };
+    }
+
+    if (action === "volume") {
+      const ratio = Math.max(0, Math.min(1, Number(volumeLevel)));
+      if (!Number.isFinite(ratio)) {
+        return { ok: false, debug: "volume_invalid" };
+      }
+
+      const rangeInput = findVolumeRangeInput();
+      if (rangeInput) {
+        const minRaw = parseFloat(rangeInput.min);
+        const min = Number.isFinite(minRaw) ? minRaw : 0;
+        const maxRaw = parseFloat(rangeInput.max);
+        const max = Number.isFinite(maxRaw) && maxRaw > min ? maxRaw : 1;
+        const stepRaw = parseFloat(rangeInput.step);
+
+        let raw = min + (max - min) * ratio;
+        if (Number.isFinite(stepRaw) && stepRaw > 0) {
+          raw = Math.round(raw / stepRaw) * stepRaw;
+        }
+        raw = Math.max(min, Math.min(max, raw));
+        const val = max <= 1 ? String(Number(raw.toFixed(4))) : String(Math.round(raw));
+
+        setReactInputValue(rangeInput, val);
+        rangeInput.dispatchEvent(new Event("input", { bubbles: true }));
+        rangeInput.dispatchEvent(new Event("change", { bubbles: true }));
+
+        await sleep(40);
+        const after = readVolumeState();
+        if (ratio > 0.001 && after.isMuted) {
+          const muteBtn = findMuteButton();
+          if (muteBtn) {
+            muteBtn.click();
+            await sleep(40);
+            setReactInputValue(rangeInput, val);
+            rangeInput.dispatchEvent(new Event("input", { bubbles: true }));
+            rangeInput.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        }
+        return { ok: true, debug: `volume_range target=${ratio.toFixed(2)} applied=${val} now=${readVolumeState().volume.toFixed(2)}` };
+      }
+
+      const volRoot = findVolumeBarRoot();
+      const bar = volRoot?.querySelector('[data-testid="progress-bar"]') || volRoot?.querySelector('[data-testid="progress-bar-background"]');
+      if (bar) {
+        const rect = bar.getBoundingClientRect();
+        if (rect.width > 0) {
+          const clientX = rect.left + rect.width * ratio;
+          const clientY = rect.top + rect.height / 2;
+          bar.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX, clientY }));
+          bar.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, clientX, clientY }));
+          bar.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX, clientY }));
+          return { ok: true, debug: `volume_bar target=${ratio.toFixed(2)}` };
+        }
+      }
+
+      return { ok: false, debug: "volume_not_found" };
     }
 
     return { ok: false, debug: "unknown_action" };

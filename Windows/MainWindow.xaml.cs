@@ -89,7 +89,10 @@ public partial class MainWindow : Window
     private TrackMediaState _smtcMedia = TrackMediaState.Empty;
     private TrackMediaState? _spotifyBridgeMedia;
     private TrackMediaState _currentMedia = TrackMediaState.Empty;
-    private VolumeSnapshot _currentVolume = new(1f, false, "Sistema", false);
+    private VolumeSnapshot _currentVolume = new(1f, false, "Spotify", IsPerApp: true, IsAvailable: false);
+    private DateTime _spotifyVolumeHoldUntilUtc = DateTime.MinValue;
+    private DateTime _lastSpotifyVolumeSendUtc = DateTime.MinValue;
+    private float _lastKnownNonZeroSpotifyVolume = 0.7f;
     private byte[]? _lastThumbBytes;
     private string? _lastThumbUrl;
     private WpfColor _currentAccent = ColorExtractor.DefaultAccent;
@@ -574,8 +577,26 @@ public partial class MainWindow : Window
         UpdateEqualizerState(state.IsPlaying && state.HasSession);
         UpdateAutoHideVisibility();
 
-        if (sourceChanged)
+        if (state.IsFromSpotifyBridge && state.HasSpotifyVolume && _searchBridge.IsExtensionConnected)
+        {
+            if (!_isDraggingVolume && DateTime.UtcNow >= _spotifyVolumeHoldUntilUtc)
+            {
+                if (state.SpotifyVolume > 0.01f)
+                    _lastKnownNonZeroSpotifyVolume = state.SpotifyVolume;
+
+                _currentVolume = new VolumeSnapshot(
+                    state.SpotifyVolume,
+                    state.IsSpotifyMuted,
+                    "Spotify",
+                    IsPerApp: true,
+                    IsAvailable: true);
+                ApplyVolumeToUi(_currentVolume, showToastIfCollapsed: false);
+            }
+        }
+        else if (sourceChanged)
+        {
             RefreshVolume(showToastIfCollapsed: false);
+        }
 
         SyncTrayState();
     }
@@ -808,31 +829,109 @@ public partial class MainWindow : Window
         MiniProgressFill.Width = miniMax * ratio;
     }
 
+    private bool UseSpotifyWebVolume =>
+        _currentMedia.IsFromSpotifyBridge &&
+        _currentMedia.HasSpotifyVolume &&
+        _searchBridge.IsExtensionConnected;
+
     private void RefreshVolume(bool showToastIfCollapsed)
     {
-        _currentVolume = _volumeService.GetVolume(_currentMedia.SourceAppId);
+        if (UseSpotifyWebVolume)
+        {
+            if (DateTime.UtcNow < _spotifyVolumeHoldUntilUtc)
+                return;
+
+            if (_currentMedia.SpotifyVolume > 0.01f)
+                _lastKnownNonZeroSpotifyVolume = _currentMedia.SpotifyVolume;
+
+            _currentVolume = new VolumeSnapshot(
+                _currentMedia.SpotifyVolume,
+                _currentMedia.IsSpotifyMuted,
+                "Spotify",
+                IsPerApp: true,
+                IsAvailable: true);
+            ApplyVolumeToUi(_currentVolume, showToastIfCollapsed);
+            return;
+        }
+
+        _currentVolume = _volumeService.GetVolume(_currentMedia.SourceAppId, _settings.SpotifyOnlyMode);
         ApplyVolumeToUi(_currentVolume, showToastIfCollapsed);
     }
 
     private void AdjustVolumeBy(float delta)
     {
-        _currentVolume = _volumeService.AdjustVolume(_currentMedia.SourceAppId, delta);
+        if (UseSpotifyWebVolume)
+        {
+            float baseLevel = _currentVolume.IsAvailable
+                ? (_currentVolume.IsMuted && delta > 0 ? 0f : _currentVolume.Level)
+                : _currentMedia.SpotifyVolume;
+            float target = Math.Clamp(MathF.Round((baseLevel + delta) * 100f) / 100f, 0f, 1f);
+            if (target > 0.01f)
+                _lastKnownNonZeroSpotifyVolume = target;
+
+            _spotifyVolumeHoldUntilUtc = DateTime.UtcNow.AddMilliseconds(900);
+            _currentVolume = new VolumeSnapshot(target, target <= 0.001f, "Spotify", IsPerApp: true, IsAvailable: true);
+            _searchBridge.SendVolumeCommand(target);
+            ApplyVolumeToUi(_currentVolume, showToastIfCollapsed: true);
+            return;
+        }
+
+        _currentVolume = _volumeService.AdjustVolume(_currentMedia.SourceAppId, delta, _settings.SpotifyOnlyMode);
         ApplyVolumeToUi(_currentVolume, showToastIfCollapsed: true);
     }
 
     private void ToggleMute()
     {
-        _currentVolume = _volumeService.ToggleMute(_currentMedia.SourceAppId);
+        if (UseSpotifyWebVolume)
+        {
+            bool nextMuted = !_currentVolume.IsMuted;
+            float displayLevel = nextMuted
+                ? 0f
+                : (_currentVolume.Level > 0.01f ? _currentVolume.Level : _lastKnownNonZeroSpotifyVolume);
+
+            _spotifyVolumeHoldUntilUtc = DateTime.UtcNow.AddMilliseconds(900);
+            _currentVolume = new VolumeSnapshot(displayLevel, nextMuted, "Spotify", IsPerApp: true, IsAvailable: true);
+            _searchBridge.SendMuteToggleCommand();
+            ApplyVolumeToUi(_currentVolume, showToastIfCollapsed: true);
+            return;
+        }
+
+        _currentVolume = _volumeService.ToggleMute(_currentMedia.SourceAppId, _settings.SpotifyOnlyMode);
         ApplyVolumeToUi(_currentVolume, showToastIfCollapsed: true);
     }
 
     private void ApplyVolumeToUi(VolumeSnapshot snapshot, bool showToastIfCollapsed)
     {
+        double trackW = VolumeTrackHitArea.Width;
+
+        if (!snapshot.IsAvailable)
+        {
+            VolumePercentText.Text = "--";
+            VolumeTrackFill.Width = 0;
+            VolumeThumb.Margin = new Thickness(-2, 0, 0, 0);
+            VolumeIconPath.Data = VolumeMutedGeometry;
+            VolumeCluster.Opacity = 0.55;
+            VolumeCluster.ToolTip = $"Nenhuma sessão de áudio ativa para {snapshot.TargetName}\nO volume do sistema não será alterado";
+
+            if (showToastIfCollapsed && !_isExpanded)
+            {
+                ToastVolumeLabel.Text = $"{snapshot.TargetName} (sem áudio)";
+                ToastVolumePercent.Text = "--";
+                ToastVolumeFill.Width = 0;
+
+                CollapsedTrackPanel.Visibility = Visibility.Collapsed;
+                CollapsedVolumeToast.Visibility = Visibility.Visible;
+                _volumeToastTimer.Stop();
+                _volumeToastTimer.Start();
+            }
+            return;
+        }
+
+        VolumeCluster.Opacity = 1.0;
         float effectiveLevel = snapshot.IsMuted ? 0f : snapshot.Level;
         int pct = (int)Math.Round(snapshot.Level * 100f);
 
         VolumePercentText.Text = snapshot.IsMuted ? "Mudo" : $"{pct}%";
-        double trackW = VolumeTrackHitArea.Width;
         double fillW = trackW * effectiveLevel;
         VolumeTrackFill.Width = fillW;
         VolumeThumb.Margin = new Thickness(Math.Clamp(fillW - 5, -2, trackW - 8), 0, 0, 0);
@@ -844,8 +943,7 @@ public partial class MainWindow : Window
         else
             VolumeIconPath.Data = VolumeHighGeometry;
 
-        string scopeLabel = snapshot.IsPerApp ? $"Volume de {snapshot.TargetName}" : "Volume do Sistema";
-        VolumeCluster.ToolTip = $"{scopeLabel}: {(snapshot.IsMuted ? "Mudo" : $"{pct}%")}\nScroll do mouse ajusta • Clique do meio muta";
+        VolumeCluster.ToolTip = $"Volume exclusivo de {snapshot.TargetName}: {(snapshot.IsMuted ? "Mudo" : $"{pct}%")}\nScroll do mouse ajusta • Clique do meio muta";
 
         if (showToastIfCollapsed && !_isExpanded)
         {
@@ -1506,7 +1604,7 @@ public partial class MainWindow : Window
     {
         _isDraggingVolume = true;
         VolumeTrackHitArea.CaptureMouse();
-        SetVolumeFromMouse(e.GetPosition(VolumeTrackHitArea).X);
+        SetVolumeFromMouse(e.GetPosition(VolumeTrackHitArea).X, forceSend: true);
         e.Handled = true;
     }
 
@@ -1515,7 +1613,7 @@ public partial class MainWindow : Window
         if (!_isDraggingVolume)
             return;
 
-        SetVolumeFromMouse(e.GetPosition(VolumeTrackHitArea).X);
+        SetVolumeFromMouse(e.GetPosition(VolumeTrackHitArea).X, forceSend: false);
     }
 
     private void VolumeTrack_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -1525,16 +1623,36 @@ public partial class MainWindow : Window
 
         _isDraggingVolume = false;
         VolumeTrackHitArea.ReleaseMouseCapture();
-        SetVolumeFromMouse(e.GetPosition(VolumeTrackHitArea).X);
+        SetVolumeFromMouse(e.GetPosition(VolumeTrackHitArea).X, forceSend: true);
         e.Handled = true;
     }
 
-    private void SetVolumeFromMouse(double x)
+    private void SetVolumeFromMouse(double x, bool forceSend = false)
     {
         double w = VolumeTrackHitArea.ActualWidth;
         if (w <= 0) return;
         float ratio = (float)Math.Clamp(x / w, 0, 1);
-        _currentVolume = _volumeService.SetVolume(_currentMedia.SourceAppId, ratio);
+
+        if (UseSpotifyWebVolume)
+        {
+            float rounded = MathF.Round(ratio * 100f) / 100f;
+            if (rounded > 0.01f)
+                _lastKnownNonZeroSpotifyVolume = rounded;
+
+            _spotifyVolumeHoldUntilUtc = DateTime.UtcNow.AddMilliseconds(900);
+            _currentVolume = new VolumeSnapshot(rounded, rounded <= 0.001f, "Spotify", IsPerApp: true, IsAvailable: true);
+            ApplyVolumeToUi(_currentVolume, showToastIfCollapsed: false);
+
+            var now = DateTime.UtcNow;
+            if (forceSend || (now - _lastSpotifyVolumeSendUtc).TotalMilliseconds >= 60)
+            {
+                _lastSpotifyVolumeSendUtc = now;
+                _searchBridge.SendVolumeCommand(rounded);
+            }
+            return;
+        }
+
+        _currentVolume = _volumeService.SetVolume(_currentMedia.SourceAppId, ratio, _settings.SpotifyOnlyMode);
         ApplyVolumeToUi(_currentVolume, showToastIfCollapsed: false);
     }
 

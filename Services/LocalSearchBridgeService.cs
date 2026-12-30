@@ -16,6 +16,7 @@ public sealed record BridgeCommand(
     int Index,
     string Title,
     double SeekRatio,
+    double VolumeLevel,
     DateTime CreatedUtc);
 
 public sealed record SearchResponse(bool ExtensionConnected, IReadOnlyList<SearchResultItem> Items, string? ErrorMessage = null);
@@ -88,7 +89,7 @@ public sealed class LocalSearchBridgeService : IDisposable
         long id = Interlocked.Increment(ref _nextCommandId);
         _pendingSearches[id] = tcs;
 
-        EnqueueCommand(new BridgeCommand(id, "search", trimmed, string.Empty, 0, string.Empty, 0, DateTime.UtcNow));
+        EnqueueCommand(new BridgeCommand(id, "search", trimmed, string.Empty, 0, string.Empty, 0, 0, DateTime.UtcNow));
 
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _cts.Token);
         linkedCts.CancelAfter(TimeSpan.FromSeconds(10));
@@ -118,7 +119,7 @@ public sealed class LocalSearchBridgeService : IDisposable
             return false;
 
         long id = Interlocked.Increment(ref _nextCommandId);
-        EnqueueCommand(new BridgeCommand(id, "play", string.Empty, item.TrackHref, item.Index, item.Title, 0, DateTime.UtcNow));
+        EnqueueCommand(new BridgeCommand(id, "play", string.Empty, item.TrackHref, item.Index, item.Title, 0, 0, DateTime.UtcNow));
         return true;
     }
 
@@ -128,18 +129,38 @@ public sealed class LocalSearchBridgeService : IDisposable
             return false;
 
         long id = Interlocked.Increment(ref _nextCommandId);
-        EnqueueCommand(new BridgeCommand(id, type, string.Empty, string.Empty, 0, string.Empty, Math.Clamp(seekRatio, 0, 1), DateTime.UtcNow));
+        EnqueueCommand(new BridgeCommand(id, type, string.Empty, string.Empty, 0, string.Empty, Math.Clamp(seekRatio, 0, 1), 0, DateTime.UtcNow));
+        return true;
+    }
+
+    public bool SendVolumeCommand(float volumeLevel)
+    {
+        if (!IsExtensionConnected)
+            return false;
+
+        long id = Interlocked.Increment(ref _nextCommandId);
+        EnqueueCommand(new BridgeCommand(id, "volume", string.Empty, string.Empty, 0, string.Empty, 0, Math.Clamp(volumeLevel, 0f, 1f), DateTime.UtcNow));
+        return true;
+    }
+
+    public bool SendMuteToggleCommand()
+    {
+        if (!IsExtensionConnected)
+            return false;
+
+        long id = Interlocked.Increment(ref _nextCommandId);
+        EnqueueCommand(new BridgeCommand(id, "mute", string.Empty, string.Empty, 0, string.Empty, 0, 0, DateTime.UtcNow));
         return true;
     }
 
     private void EnqueueCommand(BridgeCommand command)
     {
-        if (command.Type == "search")
+        if (command.Type is "search" or "volume")
         {
             var preserved = new List<BridgeCommand>();
             while (_queue.TryDequeue(out var existing))
             {
-                if (existing.Type != "search")
+                if (existing.Type != command.Type)
                     preserved.Add(existing);
             }
             foreach (var p in preserved)
@@ -218,6 +239,9 @@ public sealed class LocalSearchBridgeService : IDisposable
                         isPlaying = _spotifyState?.IsPlaying,
                         isShuffle = _spotifyState?.IsShuffle,
                         repeatMode = _spotifyState?.RepeatMode,
+                        hasVolume = _spotifyState?.HasSpotifyVolume,
+                        volume = _spotifyState?.SpotifyVolume,
+                        isMuted = _spotifyState?.IsSpotifyMuted,
                         lastControlDebug = _lastControlDebug
                     });
                     await WriteResponseAsync(stream, "200 OK", "application/json", statusJson, ct);
@@ -391,6 +415,9 @@ public sealed class LocalSearchBridgeService : IDisposable
                 PlaybackRate = 1.0,
                 ThumbnailUrl = string.IsNullOrWhiteSpace(payload.ArtworkUrl) ? null : payload.ArtworkUrl.Trim(),
                 IsFromSpotifyBridge = true,
+                HasSpotifyVolume = payload.HasVolume,
+                SpotifyVolume = (float)Math.Clamp(payload.Volume, 0.0, 1.0),
+                IsSpotifyMuted = payload.IsMuted,
                 IsShuffle = payload.IsShuffle,
                 RepeatMode = string.IsNullOrWhiteSpace(payload.RepeatMode) ? "off" : payload.RepeatMode.Trim().ToLowerInvariant()
             };
@@ -412,7 +439,8 @@ public sealed class LocalSearchBridgeService : IDisposable
             trackHref = cmd.TrackHref,
             index = cmd.Index,
             title = cmd.Title,
-            seekRatio = cmd.SeekRatio
+            seekRatio = cmd.SeekRatio,
+            volumeLevel = cmd.VolumeLevel
         });
         return WriteResponseAsync(stream, "200 OK", "application/json", json, ct);
     }
@@ -438,6 +466,9 @@ public sealed class LocalSearchBridgeService : IDisposable
         public string? Browser { get; set; }
         public bool IsShuffle { get; set; }
         public string? RepeatMode { get; set; }
+        public bool HasVolume { get; set; }
+        public double Volume { get; set; } = 1.0;
+        public bool IsMuted { get; set; }
     }
 
     private static async Task<HttpReq?> ReadHttpRequestAsync(NetworkStream stream, CancellationToken ct)
